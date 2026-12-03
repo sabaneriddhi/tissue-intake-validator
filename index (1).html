@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Repository Intake Validator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a QC console a repository data manager would trust, clinical and exact
+   IDEA a stained tissue microarray: every submitted value is one cell, stained by its QC state (H&E palette)
+   PICTURE the submission matrix (records x fields), recolouring live as fixes apply; a sample-flow diagram below
+   COLOUR white slide ground, hematoxylin violet leads, eosin pink marks errors, amber for review, ink-black for identifiers
+   TYPE Instrument Sans for everything, IBM Plex Mono for IDs and values
+   LAYOUT violet band with title and site tabs; verdict panel left, matrix right; phone stacks verdict, matrix, controls */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121019);--ink:light-dark(#17141f,#ece9f4);--mute:light-dark(#5d5870,#a7a1b8);--line:light-dark(#e3dfec,#2d2840);--panel:light-dark(#f7f5fb,#1a1725);--band:light-dark(#2e2170,#1c1540);--hema:light-dark(#3a2a8c,#a898f5);--eosin:light-dark(#d1306b,#ff6b9a);--amber:light-dark(#d4881a,#f0b04a);--ok:light-dark(#e6e0f5,#2c2545);--blank:light-dark(#f4f3f7,#1b1826);--phi:light-dark(#17141f,#ffffff);--fixed:light-dark(#6c5bd4,#8f7ff0);--t2d:light-dark(#1f8a96,#4cc3cf);--nd:light-dark(#a59fb8,#6f6884)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(22px,3vw,40px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--band);color:#fff}
+.top h1{font-size:clamp(30px,4vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0 0 6px;font-weight:700;text-wrap:balance}
+.top p{margin:0;max-width:68ch;color:#d9d3f3}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.tab{font:inherit;font-size:15px;color:#fff;background:transparent;border:1px solid #6f62b8;border-radius:999px;padding:9px 16px;min-height:44px;cursor:pointer}
+.tab:hover{border-color:#fff}
+.tab[aria-pressed=true]{background:#fff;color:#2e2170;border-color:#fff;font-weight:600}
+.tab:focus-visible,.btn:focus-visible,.chip:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.hero{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:28px;align-items:start}
+.verdict{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px}
+.score{font-size:clamp(56px,7vw,80px);font-weight:700;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.score small{font-size:24px;color:var(--mute);font-weight:600}
+.status{display:inline-block;margin:10px 0 6px;padding:4px 10px;border-radius:6px;font-weight:600;font-size:14px;color:#fff;background:var(--eosin)}
+.status.warn{background:var(--amber)}.status.ok{background:var(--hema)}.status.phi{background:var(--phi);color:var(--bg)}
+.finding{margin:6px 0 14px;font-size:15px}
+.counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin:0 0 16px}
+.counts div{border-top:1px solid var(--line);padding-top:6px}
+.counts b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.counts span{font-size:13px;color:var(--mute)}
+.btn{font:inherit;font-size:15px;font-weight:600;min-height:44px;padding:10px 16px;border-radius:10px;border:1px solid var(--hema);background:var(--hema);color:var(--bg);cursor:pointer}
+.btn.ghost{background:transparent;color:var(--hema)}
+.btn:disabled{opacity:.45;cursor:default}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+h2{font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0 0 6px}
+.sub{color:var(--mute);margin:0 0 14px;font-size:15px}
+.mat{position:relative}
+.scroll{overflow-x:auto}
+.fig{position:relative;height:360px}
+.fig>svg{position:absolute;inset:0;height:100%}
+svg text{font:12.5px "Instrument Sans",sans-serif;fill:var(--ink)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin-top:10px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.4;padding:8px 10px;border-radius:8px;max-width:280px;opacity:0;transition:opacity .12s;z-index:2}
+.tip code{font-family:"IBM Plex Mono",monospace}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:36px}
+.bars div.r{display:grid;grid-template-columns:8.5em minmax(0,1fr) 2.5em;gap:10px;align-items:center;margin:7px 0;font-size:14px}
+.bars .t{height:14px;background:var(--blank);border-radius:4px;overflow:hidden}
+.bars .t i{display:block;height:100%;border-radius:4px;transition:width .4s}
+.bars .n{text-align:right;font-variant-numeric:tabular-nums}
+.site div.r{grid-template-columns:5.5em minmax(0,1fr) 3em}
+.sk{height:380px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}
+.chip{font:inherit;font-size:14px;min-height:40px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.chip[aria-pressed=true]{border-color:var(--hema);background:var(--hema);color:var(--bg)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:600;color:var(--mute);font-size:13px;border-bottom:1px solid var(--line);padding:8px 8px}
+td{border-bottom:1px solid var(--line);padding:8px;vertical-align:top}
+td code,.mono{font-family:"IBM Plex Mono",monospace;font-size:13px;overflow-wrap:anywhere}
+.sev{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+tr.hl td{background:color-mix(in srgb,var(--amber) 18%,transparent)}
+.tblwrap{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.tblwrap thead th{position:sticky;top:0;background:var(--bg)}
+textarea{width:100%;min-height:130px;font:13px/1.5 "IBM Plex Mono",monospace;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+label.file{display:inline-flex;align-items:center}
+input[type=file]{font:inherit;font-size:14px}
+.note{font-size:13px;color:var(--mute)}
+.msg{font-size:14px;color:var(--hema);min-height:1.4em;margin-top:6px}
+footer{border-top:1px solid var(--line);color:var(--mute);font-size:14px}
+.mini{font:inherit;font-size:13px;font-weight:600;min-height:34px;padding:4px 12px;margin:2px 0 2px 6px;border-radius:8px;border:1px solid var(--hema);background:transparent;color:var(--hema);cursor:pointer}
+.mini:hover{background:var(--hema);color:var(--bg)}
+.ed{font:13px "IBM Plex Mono",monospace;width:11em;max-width:100%;min-height:34px;padding:4px 8px;border-radius:8px;border:1px solid var(--hema);background:var(--bg);color:var(--ink)}
+.how{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:6px;background:var(--ok);color:var(--hema)}
+.how.ed2{background:color-mix(in srgb,var(--amber) 25%,transparent);color:var(--ink)}
+.drop{position:fixed;inset:12px;border:3px dashed #fff;border-radius:18px;background:color-mix(in srgb,var(--band) 88%,transparent);display:grid;place-items:center;color:#fff;font-size:24px;font-weight:600;z-index:9}
+.drop[hidden]{display:none}
+h3{font-size:19px;margin:30px 0 4px}
+@media(max-width:860px){.hero,.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 4px}.stack td::before{content:attr(data-l);color:var(--mute);flex:none}.bars div.r{grid-template-columns:7em minmax(0,1fr) 2.2em}}
+@media(prefers-reduced-motion:reduce){.bars .t i,.tip{transition:none}rect{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band top"><div class="wrap">
+<h1>Tissue repository intake validator</h1>
+<p>Checks partner-site submissions against a data dictionary before they reach a research portal: completeness, controlled vocabulary, units, donor lineage and identifiers. Pick a site or check your own file.</p>
+<div class="tabs" id="tabs" role="group" aria-label="Submission"></div>
+</div></header>
+
+<main>
+<section class="band"><div class="wrap hero">
+<div class="verdict" aria-live="polite">
+<div class="score" id="score">0<small>%</small></div>
+<div class="note">of samples releasable</div>
+<div class="status" id="status">Checking</div>
+<p class="finding" id="finding"></p>
+<div class="counts" id="counts"></div>
+<div class="btns"><button class="btn" id="fix" type="button">Apply safe fixes</button><button class="btn ghost" id="undo" type="button">Undo</button></div>
+<div class="msg" id="fixmsg"></div>
+</div>
+<div class="mat">
+<h2 id="mattitle">Submission matrix</h2>
+<p class="sub">Every column is one sample, every row one field. Hover a cell for the value and the rule it breaks; click to find it in the issue log.</p>
+<div class="scroll"><div class="fig" id="matfig"><svg id="mat" role="img" aria-label="QC status of every submitted value"></svg></div></div>
+<div class="tip" id="tip"></div>
+<div class="legend" id="legend"></div>
+</div>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="wrap two">
+<div>
+<h2>What's wrong, by rule</h2>
+<p class="sub">Open issues per rule. Errors and identifiers block release; review items don't.</p>
+<div class="bars" id="rules"></div>
+<h2 style="margin-top:26px">Readiness by site</h2>
+<p class="sub">Share of each site's samples with no blocking issue.</p>
+<div class="bars site" id="sites"></div>
+</div>
+<div>
+<h2>Where the samples go</h2>
+<p class="sub">Diabetes status to tissue to assay, sized by sample count, after vocabulary mapping.</p>
+<div class="fig sk" id="skfig"><svg id="sk" role="img" aria-label="Sample flow from diabetes status to tissue to assay"></svg></div>
+<p class="note" id="sknote"></p>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Issue log</h2>
+<p class="sub">Apply a suggested fix, or correct a value yourself with Edit. Every change is recorded in the audit trail below.</p>
+<div class="chips" id="chips" role="group" aria-label="Filter issues"></div>
+<div class="tblwrap"><table class="stack"><thead><tr><th>Sample</th><th>Field</th><th>Value</th><th>Problem</th><th>Fix</th></tr></thead><tbody id="log"></tbody></table></div>
+<div class="btns" style="margin-top:12px"><button class="btn ghost" id="copyrep" type="button">Copy QC report for the site</button><button class="btn ghost" id="dlcsv" type="button">Download cleaned CSV</button></div>
+<div class="msg" id="repmsg"></div>
+<textarea id="repout" hidden readonly aria-label="Exported text"></textarea>
+<h3>Audit trail</h3>
+<p class="sub">Every value changed in this session, before and after, so the release is traceable.</p>
+<div class="tblwrap" style="max-height:340px"><table class="stack"><thead><tr><th>Sample</th><th>Field</th><th>Before</th><th>After</th><th>How</th></tr></thead><tbody id="audit"></tbody></table></div>
+<div class="btns" style="margin-top:12px"><button class="btn ghost" id="dllog" type="button">Download audit trail</button></div>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="wrap two">
+<div>
+<h2>Check your own file</h2>
+<p class="sub">Paste CSV with the dictionary's column names, choose a file, or drop one anywhere on the page. Nothing leaves your browser.</p>
+<textarea id="paste" aria-label="CSV to validate" placeholder="sample_id,donor_id,diabetes_status,age,sex,..."></textarea>
+<div class="btns" style="margin-top:10px"><button class="btn" id="runpaste" type="button">Validate pasted CSV</button><label class="file"><input type="file" id="file" accept=".csv,text/csv"></label><button class="btn ghost" id="copytpl" type="button">Copy template</button></div>
+<div class="msg" id="upmsg"></div>
+</div>
+<div>
+<h2>Data dictionary</h2>
+<p class="sub">The contract every site submits against. Validation rules come straight from it.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Field</th><th>Rule</th><th>Meaning</th></tr></thead><tbody id="dict"></tbody></table></div>
+</div>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">Prototype by Riddhi Sabane, built with mock data. All donors, sites and values are synthetic.</div></footer>
+<div class="drop" id="drop" hidden><div>Drop a CSV to validate it</div></div>
+
+<script>
+{
+const F=[
+{k:'sample_id',l:'Sample ID',req:1,re:/^S-\d{5}$/,rule:'S-##### , unique'},
+{k:'donor_id',l:'Donor ID',req:1,re:/^TR-\d{4}$/,rule:'TR-#### , in registry'},
+{k:'diabetes_status',l:'Diabetes status',req:1,vocab:['T1D','T2D','ND'],rule:'T1D, T2D, ND'},
+{k:'age',l:'Age',req:1,min:0,max:89,rule:'0 to 89, or 90+'},
+{k:'sex',l:'Sex',req:1,vocab:['F','M'],rule:'F, M'},
+{k:'dm_duration',l:'Diabetes duration',min:0,max:89,rule:'years; needed for T1D/T2D'},
+{k:'hba1c',l:'HbA1c',min:4,max:18,rule:'4 to 18 %'},
+{k:'bmi',l:'BMI',min:12,max:70,rule:'12 to 70 kg/m²'},
+{k:'tissue',l:'Tissue',req:1,vocab:['heart_lv','heart_rv','aorta','carotid','kidney_cortex','epicardial_fat','blood'],rule:'controlled list'},
+{k:'preservation',l:'Preservation',req:1,vocab:['FFPE','frozen','OCT','RNAlater'],rule:'FFPE, frozen, OCT, RNAlater'},
+{k:'assay',l:'Assay',req:1,vocab:['scRNA-seq','bulk_RNA-seq','proteomics','histology','imaging_cytometry','flow_cytometry'],rule:'controlled list'},
+{k:'collected_on',l:'Collected on',req:1,rule:'YYYY-MM-DD, not future'},
+{k:'ischemic_hr',l:'Ischemic time',min:0,max:48,rule:'0 to 48 h; over 24 reviewed'},
+{k:'rin',l:'RIN',min:1,max:10,rule:'1 to 10; needed for RNA assays'},
+{k:'notes',l:'Notes',rule:'free text, no identifiers'}];
+const MEAN={sample_id:'Accession ID for one aliquot or block.',donor_id:'Coded donor ID; identity is held separately. The mock registry holds TR-1001 to TR-1060.',diabetes_status:'Type 1, type 2, or no diabetes.',age:'Age at death. Ages over 89 are identifiers under HIPAA Safe Harbor and are reported as 90+.',sex:'Recorded sex.',dm_duration:'Years since diagnosis. Blank for ND.',hba1c:'NGSP percent. mmol/mol values are converted.',bmi:'Body mass index.',tissue:'Organ and region sampled.',preservation:'How the specimen was preserved.',assay:'Assay run on the sample.',collected_on:'Date of recovery.',ischemic_hr:'Cold ischemic time in hours.',rin:'RNA integrity number from the bioanalyzer.',notes:'Scanned for names, birth dates, record numbers, phones and emails.'};
+const SYN={diabetes_status:{'type 1':'T1D','t1':'T1D','type 1 dm':'T1D','t1dm':'T1D','type 2':'T2D','type 2 dm':'T2D','t2dm':'T2D','t2':'T2D','none':'ND','control':'ND','no diabetes':'ND','non-diabetic':'ND'},sex:{female:'F',male:'M',f:'F',m:'M'},tissue:{'lv':'heart_lv','left ventricle':'heart_lv','heart lv':'heart_lv','rv':'heart_rv','right ventricle':'heart_rv','kidney':'kidney_cortex','renal cortex':'kidney_cortex','aorta':'aorta','carotid artery':'carotid','epicardial adipose':'epicardial_fat','eat':'epicardial_fat','whole blood':'blood','pbmc':'blood'},preservation:{'ffpe block':'FFPE','ffpe':'FFPE','frozen':'frozen','snap frozen':'frozen','snap-frozen':'frozen','oct':'OCT','rnalater':'RNAlater'},assay:{'scrnaseq':'scRNA-seq','scrna-seq':'scRNA-seq','single-cell rna-seq':'scRNA-seq','rna-seq':'bulk_RNA-seq','bulk rna-seq':'bulk_RNA-seq','h&e':'histology','histology':'histology','flow':'flow_cytometry','imc':'imaging_cytometry','proteomics':'proteomics'}};
+const RNA=['scRNA-seq','bulk_RNA-seq'];
+const REG=new Set(Array.from({length:60},(_,i)=>'TR-'+(1001+i)));
+const RULES=['Identifiers','Missing','Lineage','Uniqueness','Logic','Range','Format','Vocabulary','Units','Quality'];
+const SEVC={phi:'var(--phi)',error:'var(--eosin)',warn:'var(--amber)'};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+const d=new Date();const TODAY=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+
+function gen(){
+  let s=20261202;const r=()=>(s=s*16807%2147483647)/2147483647;const pick=a=>a[Math.floor(r()*a.length)];
+  const plan={heart_lv:['scRNA-seq','histology','bulk_RNA-seq','imaging_cytometry'],heart_rv:['histology','bulk_RNA-seq'],aorta:['histology','proteomics'],carotid:['histology','imaging_cytometry'],kidney_cortex:['histology','bulk_RNA-seq','proteomics'],epicardial_fat:['bulk_RNA-seq','histology'],blood:['flow_cytometry','proteomics','scRNA-seq']};
+  const pres={'scRNA-seq':'frozen','bulk_RNA-seq':'RNAlater',proteomics:'frozen',histology:'FFPE',imaging_cytometry:'OCT',flow_cytometry:'frozen'};
+  const out=[];let sid=10400;
+  ['A','B','C'].forEach((site,si)=>{
+    for(let k=0;k<13;k++){
+      const donor='TR-'+(1001+si*20+k);const st=k%3===0?'ND':k%3===1?'T1D':'T2D';
+      const age=st==='T1D'?18+Math.floor(r()*40):30+Math.floor(r()*45);const sex=r()<.5?'F':'M';
+      const dur=st==='ND'?'':String(Math.max(1,Math.floor(r()*(st==='T1D'?age-5:20))));
+      const a1c=st==='ND'?(5+r()*.6).toFixed(1):(6.8+r()*3.5).toFixed(1);const bmi=(st==='T2D'?29+r()*9:21+r()*6).toFixed(1);
+      const date=`${2024+Math.floor(r()*3)}-${String(1+Math.floor(r()*9)).padStart(2,'0')}-${String(1+Math.floor(r()*27)).padStart(2,'0')}`;
+      const isch=(4+r()*14).toFixed(1);const tis=['heart_lv','kidney_cortex','aorta','carotid','epicardial_fat','blood','heart_rv'];
+      const n=2+Math.floor(r()*2);const used=new Set();
+      for(let j=0;j<n;j++){let t=j===0?'heart_lv':pick(tis);if(used.has(t))t='blood';used.add(t);const as=pick(plan[t]);
+        out.push({site,sample_id:'S-'+(++sid),donor_id:donor,diabetes_status:st,age:String(age),sex,dm_duration:dur,hba1c:a1c,bmi,tissue:t,preservation:as==='histology'?'FFPE':pres[as],assay:as,collected_on:date,ischemic_hr:isch,rin:RNA.includes(as)?(6+r()*3.2).toFixed(1):'',notes:''});}
+    }});
+  const S=x=>out.filter(o=>o.site===x);
+  const a=S('A');a[3].rin='';a[5].tissue='LV';a[8].rin='4.1';a[11].ischemic_hr='27.5';
+  const b=S('B');b.forEach(o=>{if(o.hba1c)o.hba1c=String(Math.round((+o.hba1c-2.15)*10.929))});
+  b[0].tissue='Left ventricle';b[2].diabetes_status='Type 1';b[4].tissue='Kidney';b[6].preservation='snap frozen';b[7].collected_on='03/14/2025';b[9].collected_on='11/02/2024';b[10].assay='H&E';b[12].dm_duration='';b[14].diabetes_status='type 2 DM';b[16].dm_duration='61';b[17].sex='female';b[19].bmi='';b[21].tissue='EAT';b[23].assay='RNA-seq';
+  const c=S('C');c[1].notes='Pt Daniel Mercer, DOB 04/12/1961, consent on file';c[4].notes='MRN 4482019 per OPO chart';c[6].age='92';c[8].donor_id='TR-1987';c[9].donor_id='TR-1987';c[11].sample_id=c[10].sample_id;c[13].donor_id='TR1047';c[15].collected_on='2027-02-11';c[17].sex=c[17].sex==='F'?'M':'F';c[19].notes='call coordinator 352-555-0142 re: slides';c[20].assay='spatial';c[22].hba1c='';c[22].rin='';c[24].tissue='';
+  return out;
+}
+const ALL=gen();
+
+function canon(k,v){const f=F.find(x=>x.k===k);if(!f.vocab)return v;if(f.vocab.includes(v))return v;const key=String(v).trim().toLowerCase();const m=(SYN[k]||{})[key];if(m)return m;return f.vocab.find(x=>x.toLowerCase()===key)||null}
+function validate(rows){
+  const iss=[];const add=(r,k,sev,rule,msg,fix)=>iss.push({r,k,sev,rule,msg,fix});
+  const seen={},donors={};
+  rows.forEach((o,i)=>{
+    const st=canon('diabetes_status',o.diabetes_status||''),as=canon('assay',o.assay||'');
+    F.forEach(f=>{const v=String(o[f.k]??'').trim();
+      if(!v){if(f.req||(f.k==='dm_duration'&&(st==='T1D'||st==='T2D'))||(f.k==='rin'&&RNA.includes(as)))add(i,f.k,'error','Missing','Required value is blank');return}
+      if(f.re&&!f.re.test(v)){const m=f.k==='donor_id'&&v.match(/^TR[\s_]?(\d{4})$/i);add(i,f.k,m?'warn':'error','Format',m?'Missing hyphen in donor ID':'Does not match '+f.rule,m?'TR-'+m[1]:undefined);return}
+      if(f.vocab&&!f.vocab.includes(v)){const c=canon(f.k,v);c?add(i,f.k,'warn','Vocabulary','Non-standard term',c):add(i,f.k,'error','Vocabulary','Not in the controlled list');return}
+      if(f.min!==undefined){if(f.k==='age'&&v==='90+')return;const n=+v;if(isNaN(n)){add(i,f.k,'error','Range','Not a number');return}
+        if(f.k==='age'&&n>89){add(i,f.k,'phi','Identifiers','Exact age over 89 identifies a donor','90+');return}
+        if(f.k==='hba1c'&&n>=20&&n<=200){add(i,f.k,'warn','Units','Looks like mmol/mol, not %',(n/10.929+2.15).toFixed(1));return}
+        if(n<f.min||n>f.max){add(i,f.k,'error','Range','Outside '+f.min+' to '+f.max);return}
+        if(f.k==='ischemic_hr'&&n>24)add(i,f.k,'warn','Quality','Long ischemic time, check RNA quality');
+        if(f.k==='rin'&&n<5)add(i,f.k,'warn','Quality','Low RNA integrity for sequencing');}
+      if(f.k==='collected_on'){const m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+        if(m)add(i,f.k,'warn','Format','US date format',`${m[3]}-${m[1].padStart(2,'0')}-${m[2].padStart(2,'0')}`);
+        else if(!/^\d{4}-\d{2}-\d{2}$/.test(v))add(i,f.k,'error','Format','Not a date');
+        else if(v>TODAY)add(i,f.k,'error','Logic','Date is in the future');}
+      if(f.k==='notes'){const P=[[/\b(?:Pt|Patient|Mr\.?|Mrs\.?|Ms\.?)\s+[A-Z][a-z]+\s+[A-Z][a-z]+/g,'name'],[/\bDOB[:\s]*\d{1,2}\/\d{1,2}\/\d{2,4}/gi,'birth date'],[/\bMRN[:#\s]*\d{5,}/gi,'record number'],[/\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b/g,'phone'],[/[\w.+-]+@[\w-]+\.[\w.]+/g,'email']];
+        let fx=v;const hit=[];P.forEach(([re,n])=>{if(v.match(re)){hit.push(n);fx=fx.replace(re,'[redacted]')}});
+        if(hit.length)add(i,f.k,'phi','Identifiers','Contains '+hit.join(', '),fx);}
+    });
+    const du=+o.dm_duration,ag=+o.age;if(o.dm_duration&&o.age&&!isNaN(du)&&!isNaN(ag)&&du>ag)add(i,'dm_duration','error','Logic','Duration exceeds age');
+    if(st==='ND'&&String(o.dm_duration||'').trim())add(i,'dm_duration','warn','Logic','Duration given for a donor without diabetes','');
+    const sid=String(o.sample_id||'').trim();if(sid){if(seen[sid]!==undefined)add(i,'sample_id','error','Uniqueness','Duplicate of another sample');else seen[sid]=i}
+    const did=String(o.donor_id||'').trim();
+    if(/^TR-\d{4}$/.test(did)){if(!REG.has(did))add(i,'donor_id','error','Lineage','Donor not in registry (orphan sample)');
+      const sx=canon('sex',o.sex||''),p=donors[did];if(p){if(p.sx&&sx&&p.sx!==sx)add(i,'sex','error','Lineage',"Conflicts with this donor's other samples");if(p.st&&st&&p.st!==st)add(i,'diabetes_status','error','Lineage',"Conflicts with this donor's other samples")}else donors[did]={sx,st}}
+  });
+  return iss;
+}
+
+let view='all',rows=[],issues=[],fixed=new Set(),hist=[],filter='all',hl=null,custom=null,log=[],editing=null,shown=0;
+const SITES=[['all','All sites'],['A','Site A'],['B','Site B'],['C','Site C'],['own','Your file']];
+function load(v){view=v;hist=[];fixed=new Set();hl=null;log=[];editing=null;
+  rows=v==='own'?(custom||[]).map(o=>({...o})):ALL.filter(o=>v==='all'||o.site===v).map(o=>({...o}));
+  $('tabs').innerHTML=SITES.filter(s=>s[0]!=='own'||custom).map(([k,l])=>`<button class="tab" type="button" data-v="${k}" aria-pressed="${k===v}">${l}</button>`).join('');
+  run();}
+function cellState(){const m={};issues.forEach(x=>{const key=x.r+'|'+x.k;const rank={phi:3,error:2,warn:1};if(!m[key]||rank[x.sev]>rank[m[key].sev])m[key]=x});return m}
+function run(){issues=validate(rows);render()}
+function render(){
+  const m=cellState();const bad=new Set(issues.filter(x=>x.sev!=='warn').map(x=>x.r));const n=rows.length;
+  const pct=n?Math.round(100*(n-bad.size)/n):0;const ph=issues.filter(x=>x.sev==='phi').length,er=issues.filter(x=>x.sev==='error').length,wr=issues.filter(x=>x.sev==='warn').length,fx=issues.filter(x=>x.fix!==undefined).length;
+  {const from=shown,to=pct,t0=performance.now(),rm=matchMedia('(prefers-reduced-motion: reduce)').matches;shown=pct;const step=t=>{const k=rm?1:Math.min(1,(t-t0)/600),v=Math.round(from+(to-from)*(1-(1-k)**3));$('score').innerHTML=v+'<small>%</small>';if(k<1)requestAnimationFrame(step)};requestAnimationFrame(step)}
+  const s=$('status');s.className='status'+(ph?' phi':er?'':wr?' warn':' ok');s.textContent=ph?'Blocked: identifiers found':er?'Not releasable yet':wr?'Releasable after review':'Ready to release';
+  const nm=view==='all'?'Across three sites':view==='own'?'Your file':'Site '+view;
+  $('finding').textContent=n?`${nm}, ${n-bad.size} of ${n} samples are clean enough to release. ${fx?fx+' issues can be fixed safely here. ':''}${bad.size?'The rest need the submitting site.':'Nothing needs the site.'}`:'No rows to check.';
+  $('counts').innerHTML=[[new Set(rows.map(o=>o.donor_id)).size,'donors'],[n,'samples'],[ph,'identifier flags'],[er,'blocking errors'],[wr,'to review'],[fixed.size,'values fixed here']].map(([v,l])=>`<div><b>${v}</b><span>${l}</span></div>`).join('');
+  $('fix').disabled=!fx;$('fix').textContent=fx?`Apply ${fx} safe fixes`:'No safe fixes left';$('undo').disabled=!hist.length;
+  $('mattitle').textContent=`Submission matrix: ${n} samples × ${F.length} fields`;
+  drawMat(m);rulesBars();siteBars();drawSk();table();audit();
+  $('legend').innerHTML=[['var(--ok)','Valid'],['var(--blank)','Optional, blank'],['var(--amber)','Review'],['var(--eosin)','Blocking error'],['var(--phi)','Identifier'],['var(--fixed)','Fixed here']].map(([c,l])=>`<span><i style="background:${c};border:1px solid var(--line)"></i>${l}</span>`).join('');
+}
+const mat=$('mat'),mf=$('matfig'),tip=$('tip');
+function drawMat(m){
+  m=m||cellState();const L=128,T=6,B=6,n=rows.length;const W=Math.max(mf.parentElement.clientWidth,L+n*5+8);mf.style.width=W+'px';const H=mf.clientHeight;
+  const cw=(W-L-4)/Math.max(n,1),rh=(H-T-B)/F.length,g=cw>5?1.2:.4;
+  let h='';F.forEach((f,j)=>{h+=`<text x="${L-10}" y="${T+j*rh+rh/2+4}" text-anchor="end">${f.l}</text>`});
+  rows.forEach((o,i)=>F.forEach((f,j)=>{const x=m[i+'|'+f.k];const v=String(o[f.k]??'').trim();
+    const c=x?SEVC[x.sev]:fixed.has(i+'|'+f.k)?'var(--fixed)':v?'var(--ok)':'var(--blank)';
+    h+=`<rect data-c="${i}|${j}" x="${(L+i*cw).toFixed(2)}" y="${(T+j*rh+g).toFixed(2)}" width="${Math.max(cw-g,1).toFixed(2)}" height="${(rh-2*g).toFixed(2)}" rx="${cw>6?2:0}" fill="${c}"${hl===i?' stroke="var(--amber)" stroke-width="2"':''}/>`}));
+  if(view==='all'){let last=null;rows.forEach((o,i)=>{if(o.site!==last&&i){h+=`<line x1="${L+i*cw-.5}" x2="${L+i*cw-.5}" y1="0" y2="${H}" stroke="var(--ink)" stroke-width="1.5"/>`}last=o.site})}
+  mat.setAttribute('viewBox',`0 0 ${W} ${H}`);mat.setAttribute('width',W);mat.innerHTML=h;
+}
+mat.addEventListener('mousemove',e=>{const t=e.target.closest('rect');if(!t){tip.style.opacity=0;return}
+  const [i,j]=t.dataset.c.split('|').map(Number);const f=F[j],o=rows[i];const x=issues.filter(q=>q.r===i&&q.k===f.k);
+  tip.innerHTML=`<b>${esc(o.sample_id||'row '+(i+1))}</b> · ${esc(f.l)}<br><code>${esc(o[f.k]||'(blank)')}</code>${x.map(q=>'<br>'+esc(q.msg)+(q.fix!==undefined?' → <code>'+esc(q.fix||'(blank)')+'</code>':'')).join('')}${!x.length&&fixed.has(i+'|'+f.k)?'<br>Fixed here':''}`;
+  const box=mat.closest('.mat').getBoundingClientRect();let X=e.clientX-box.left+14,Y=e.clientY-box.top+14;if(X>box.width-290)X=e.clientX-box.left-290;tip.style.left=Math.max(0,X)+'px';tip.style.top=Y+'px';tip.style.opacity=1});
+mat.addEventListener('mouseleave',()=>tip.style.opacity=0);
+mat.addEventListener('click',e=>{const t=e.target.closest('rect');if(!t)return;const i=+t.dataset.c.split('|')[0];hl=i;filter='all';render();const tr=document.querySelector('#log tr.hl');tr&&tr.scrollIntoView({block:'center',behavior:'smooth'})});
+const ro1=new ResizeObserver(()=>drawMat());ro1.observe(mf.parentElement);
+
+function rulesBars(){const c={};issues.forEach(x=>c[x.rule]=(c[x.rule]||0)+1);const mx=Math.max(1,...Object.values(c));
+  const col={Identifiers:'var(--phi)',Missing:'var(--eosin)',Lineage:'var(--eosin)',Uniqueness:'var(--eosin)',Logic:'var(--eosin)',Range:'var(--eosin)',Format:'var(--amber)',Vocabulary:'var(--amber)',Units:'var(--amber)',Quality:'var(--amber)'};
+  const list=RULES.filter(r=>c[r]);$('rules').innerHTML=list.length?list.map(r=>`<div class="r"><span>${r}</span><span class="t"><i style="width:${100*c[r]/mx}%;background:${col[r]}"></i></span><span class="n">${c[r]}</span></div>`).join(''):'<p class="note">No open issues.</p>'}
+function siteBars(){const groups=view==='own'?[['Your file',rows.map((_,i)=>i)]]:['A','B','C'].map(sx=>['Site '+sx,rows.map((o,i)=>o.site===sx?i:-1).filter(i=>i>=0)]).filter(g=>g[1].length);
+  const bad=new Set(issues.filter(x=>x.sev!=='warn').map(x=>x.r));
+  $('sites').innerHTML=groups.map(([l,ix])=>{const p=Math.round(100*ix.filter(i=>!bad.has(i)).length/ix.length);return `<div class="r"><span>${l}</span><span class="t"><i style="width:${p}%;background:var(--hema)"></i></span><span class="n">${p}%</span></div>`}).join('')}
+
+const sk=$('sk'),skf=$('skfig');
+function drawSk(){
+  const W=skf.clientWidth,H=skf.clientHeight;if(!W)return;const nar=W<520;
+  const cols=[['T1D','T2D','ND'],F[8].vocab,F[10].vocab];const lab={heart_lv:'Heart LV',heart_rv:'Heart RV',aorta:'Aorta',carotid:'Carotid',kidney_cortex:'Kidney',epicardial_fat:'Epicardial fat',blood:'Blood','scRNA-seq':'scRNA-seq','bulk_RNA-seq':'Bulk RNA-seq',proteomics:'Proteomics',histology:'Histology',imaging_cytometry:nar?'Imaging cyto.':'Imaging cytometry',flow_cytometry:'Flow cytometry',T1D:'T1D',T2D:'T2D',ND:nar?'ND':'No diabetes'};
+  const tri={};let un=0;rows.forEach(o=>{const a=canon('diabetes_status',o.diabetes_status||''),b=canon('tissue',o.tissue||''),c=canon('assay',o.assay||'');if(!a||!b||!c){un++;return}const k=a+'|'+b+'|'+c;tri[k]=(tri[k]||0)+1});
+  const tot=Object.values(tri).reduce((x,y)=>x+y,0);if(!tot){sk.innerHTML='';$('sknote').textContent='No mappable samples.';return}
+  const val=cols.map((c,ci)=>Object.fromEntries(c.map(v=>[v,Object.entries(tri).filter(([k])=>k.split('|')[ci]===v).reduce((x,[,y])=>x+y,0)])));
+  const live=cols.map((c,ci)=>c.filter(v=>val[ci][v]));const pad=8,nw=12,L=nar?62:92,R=nar?96:136;
+  const k=Math.min(...live.map(c=>(H-16-pad*(c.length-1))/tot));const xs=[L,(L+W-R-nw)/2,W-R-nw];
+  const pos=live.map((c,ci)=>{let y=8;const used=c.reduce((x,v)=>x+val[ci][v]*k,0)+pad*(c.length-1);y=(H-used)/2;const p={};c.forEach(v=>{p[v]={y,h:val[ci][v]*k,o:0,i:0};y+=val[ci][v]*k+pad});return p});
+  const sc={T1D:'var(--hema)',T2D:'var(--t2d)',ND:'var(--nd)'};let h='';
+  const ent=Object.entries(tri).map(([k2,v])=>[k2.split('|'),v]);
+  const link=(x0,y0,x1,y1,w,c)=>`<path d="M${x0},${y0+w/2}C${(x0+x1)/2},${y0+w/2} ${(x0+x1)/2},${y1+w/2} ${x1},${y1+w/2}" stroke="${c}" stroke-width="${Math.max(w,1)}" fill="none" opacity=".55"/>`;
+  live[0].forEach(a=>live[1].forEach(b=>{const v=ent.filter(([t])=>t[0]===a&&t[1]===b).reduce((x,[,y])=>x+y,0);if(!v)return;const w=v*k,s0=pos[0][a],t0=pos[1][b];h+=link(xs[0]+nw,s0.y+s0.o,xs[1],t0.y+t0.i,w,sc[a]);s0.o+=w;t0.i+=w}));
+  live[1].forEach(b=>live[2].forEach(c=>['T1D','T2D','ND'].forEach(a=>{const v=tri[a+'|'+b+'|'+c];if(!v)return;const w=v*k,s0=pos[1][b],t0=pos[2][c];h+=link(xs[1]+nw,s0.y+s0.o,xs[2],t0.y+t0.i,w,sc[a]);s0.o+=w;t0.i+=w})));
+  live.forEach((c,ci)=>c.forEach(v=>{const p=pos[ci][v];h+=`<rect x="${xs[ci]}" y="${p.y}" width="${nw}" height="${Math.max(p.h,1)}" rx="2" fill="${ci===0?sc[v]:'var(--ink)'}"/>`;
+    const tx=ci===0?xs[0]-6:xs[ci]+nw+6,an=ci===0?'end':'start';h+=`<text x="${tx}" y="${p.y+p.h/2+4}" text-anchor="${an}" style="paint-order:stroke;stroke:var(--panel);stroke-width:4px">${lab[v]||v} ${val[ci][v]}</text>`}));
+  sk.setAttribute('viewBox',`0 0 ${W} ${H}`);sk.innerHTML=h;
+  $('sknote').textContent=un?`${un} sample${un>1?'s':''} left out: status, tissue or assay could not be mapped to the vocabulary.`:'Every sample maps cleanly to the vocabulary.';
+}
+const ro2=new ResizeObserver(()=>drawSk());ro2.observe(skf);
+
+function table(){
+  const ch=[['all','All'],['phi','Identifiers'],['error','Blocking'],['warn','Review'],['fix','Fixable here'],['site','Needs the site']];
+  const cnt={all:issues.length,phi:0,error:0,warn:0,fix:0,site:0};issues.forEach(x=>{cnt[x.sev]++;x.fix!==undefined?cnt.fix++:cnt.site++});
+  $('chips').innerHTML=ch.map(([k,l])=>`<button class="chip" type="button" data-f="${k}" aria-pressed="${filter===k}">${l} ${cnt[k]}</button>`).join('');
+  const ok=x=>filter==='all'||x.sev===filter||(filter==='fix'&&x.fix!==undefined)||(filter==='site'&&x.fix===undefined);
+  const rank={phi:0,error:1,warn:2};const list=issues.map((x,i)=>({...x,i})).filter(ok).sort((a,b)=>(hl!==null?(b.r===hl)-(a.r===hl):0)||rank[a.sev]-rank[b.sev]||a.r-b.r);
+  $('log').innerHTML=list.length?list.map(x=>{const o=rows[x.r],f=F.find(q=>q.k===x.k);return `<tr${x.r===hl?' class="hl"':''}><td data-l="Sample"><code>${esc(o.sample_id||'row '+(x.r+1))}</code>${o.site&&view==='all'?' <span class="note">'+esc(o.site)+'</span>':''}</td><td data-l="Field">${esc(f.l)}</td><td data-l="Value"><code>${esc(String(o[x.k]??'')||'(blank)')}</code></td><td data-l="Problem"><span class="sev" style="background:${SEVC[x.sev]}"></span>${esc(x.msg)}</td><td data-l="Fix">${x.fix!==undefined?'<code>'+esc(x.fix||'(clear)')+'</code><button class="mini" type="button" data-a="apply" data-i="'+x.i+'">Apply</button>':editing===x.r+'|'+x.k?'<input class="ed" id="ed" value="'+esc(o[x.k]??'')+'" aria-label="New value"><button class="mini" type="button" data-a="save" data-r="'+x.r+'" data-k="'+x.k+'">Save</button>':'<span class="note">Ask the site</span><button class="mini" type="button" data-a="edit" data-r="'+x.r+'" data-k="'+x.k+'">Edit</button>'}</td></tr>`}).join(''):`<tr><td colspan="5" class="note">No issues in this view.</td></tr>`;
+}
+$('chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;filter=b.dataset.f;hl=null;render()});
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('.tab');if(b)load(b.dataset.v)});
+function snap(){hist.push({rows:rows.map(o=>({...o})),fixed:new Set(fixed),n:log.length})}
+function change(r,k,v,how,rule){log.push({sample:rows[r].sample_id||'row '+(r+1),site:rows[r].site||'',field:F.find(f=>f.k===k).l,from:String(rows[r][k]??''),to:String(v),how,rule});rows[r][k]=v;fixed.add(r+'|'+k)}
+$('fix').addEventListener('click',()=>{const e0=issues.filter(x=>x.sev==='error').length;snap();let tot=0;
+  for(let p=0;p<3;p++){const fx=validate(rows).filter(x=>x.fix!==undefined);if(!fx.length)break;fx.forEach(x=>{change(x.r,x.k,x.fix,'Auto-fix',x.rule);tot++})}
+  hl=null;editing=null;run();const e1=issues.filter(x=>x.sev==='error').length;$('fixmsg').textContent=`Fixed ${tot} values: vocabulary mapped, units converted, dates standardised, identifiers redacted.`+(e1>e0?` Corrected IDs and terms exposed ${e1-e0} deeper lineage check${e1-e0>1?'s':''}.`:'')});
+$('undo').addEventListener('click',()=>{const h=hist.pop();if(!h)return;rows=h.rows;fixed=h.fixed;log.length=h.n;editing=null;run();$('fixmsg').textContent='Undid the last change.'});
+$('log').addEventListener('click',e=>{const b=e.target.closest('.mini');if(!b)return;const a=b.dataset.a;
+  if(a==='apply'){const x=issues[+b.dataset.i];if(!x)return;snap();change(x.r,x.k,x.fix,'Auto-fix',x.rule);run();$('fixmsg').textContent='Applied 1 fix.'}
+  else if(a==='edit'){editing=b.dataset.r+'|'+b.dataset.k;table();const i=$('ed');i&&i.focus()}
+  else if(a==='save'){const r=+b.dataset.r,k=b.dataset.k,v=$('ed').value.trim();editing=null;if(v!==String(rows[r][k]??'')){snap();change(r,k,v,'Edited','Manual')}run();$('fixmsg').textContent='Saved and re-checked.'}});
+$('log').addEventListener('keydown',e=>{if(e.target.id!=='ed')return;if(e.key==='Enter'){e.preventDefault();e.target.nextElementSibling.click()}if(e.key==='Escape'){editing=null;table()}});
+function audit(){$('audit').innerHTML=log.length?log.slice().reverse().map(c=>`<tr><td data-l="Sample"><code>${esc(c.sample)}</code>${c.site&&view==='all'?' <span class="note">'+esc(c.site)+'</span>':''}</td><td data-l="Field">${esc(c.field)}</td><td data-l="Before"><code>${esc(c.from||'(blank)')}</code></td><td data-l="After"><code>${esc(c.to||'(blank)')}</code></td><td data-l="How"><span class="how${c.how==='Edited'?' ed2':''}">${esc(c.how)}</span> <span class="note">${esc(c.rule)}</span></td></tr>`).join(''):'<tr><td colspan="5" class="note">No changes yet. Apply fixes or edit a value above.</td></tr>';$('dllog').disabled=!log.length}
+const cq=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+function save(name,text){if(window.self!==window.top){const a=$('repout');a.value=text;a.hidden=false;a.select();$('repmsg').textContent='Downloads are blocked in this preview, so the file is shown below to copy.';return}
+  const u=URL.createObjectURL(new Blob([text],{type:'text/csv'}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);$('repmsg').textContent='Downloaded '+name+'.'}
+$('dlcsv').addEventListener('click',()=>{const bad=new Set(issues.filter(x=>x.sev!=='warn').map(x=>x.r));save(`cleaned_${view}_${TODAY}.csv`,[...F.map(f=>f.k),'qc_status'].join(',')+'\n'+rows.map((o,i)=>[...F.map(f=>cq(o[f.k])),bad.has(i)?'needs_site':'ready'].join(',')).join('\n'))});
+$('dllog').addEventListener('click',()=>save(`audit_trail_${view}_${TODAY}.csv`,'sample,site,field,before,after,how,rule\n'+log.map(c=>[c.sample,c.site,c.field,c.from,c.to,c.how,c.rule].map(cq).join(',')).join('\n')));
+function report(){const nm=view==='all'?'All sites':view==='own'?'Uploaded file':'Site '+view;const bySite={};
+  issues.filter(x=>x.fix===undefined).forEach(x=>{const o=rows[x.r];(bySite[o.sample_id||('row '+(x.r+1))]=bySite[o.sample_id||('row '+(x.r+1))]||[]).push(F.find(q=>q.k===x.k).l+': '+x.msg)});
+  return `QC report, ${nm}, ${TODAY}\n${$('finding').textContent}\nIdentifier flags: ${issues.filter(x=>x.sev==='phi').length}. Blocking errors: ${issues.filter(x=>x.sev==='error').length}. Review items: ${issues.filter(x=>x.sev==='warn').length}.\n\nPlease correct and resubmit:\n`+(Object.entries(bySite).map(([s,l])=>`- ${s}: ${l.join('; ')}`).join('\n')||'- Nothing; thank you.')}
+$('copyrep').addEventListener('click',async()=>{const t=report();try{await navigator.clipboard.writeText(t);$('repmsg').textContent='Report copied. Paste it into an email to the site.';$('repout').hidden=true}catch(e){const a=$('repout');a.value=t;a.hidden=false;a.select();$('repmsg').textContent='Copy was blocked here; select the text below instead.'}});
+const TPL=F.map(f=>f.k).join(',')+'\nS-20001,TR-1005,T1D,34,F,12,7.9,24.3,heart_lv,frozen,scRNA-seq,2025-06-18,9.5,7.8,\nS-20002,TR-1005,Type 1,34,F,12,63,24.3,Kidney,FFPE block,H&E,06/18/2025,9.5,,Pt Ana Lopez';
+$('copytpl').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(TPL);$('upmsg').textContent='Template copied.'}catch(e){$('paste').value=TPL;$('upmsg').textContent='Template placed in the box above.'}});
+function parse(t){const out=[];let row=[],cur='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){cur+='"';i++}else q=false}else cur+=ch}else if(ch==='"')q=true;else if(ch===','){row.push(cur);cur=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;row.push(cur);out.push(row);row=[];cur=''}else cur+=ch}if(cur||row.length){row.push(cur);out.push(row)}return out.filter(r=>r.some(c=>c.trim()))}
+function useCsv(t){const g=parse(t);if(g.length<2){$('upmsg').textContent='Need a header row and at least one data row.';return}
+  const hd=g[0].map(h=>h.trim().toLowerCase().replace(/\s+/g,'_'));const map=hd.map(h=>F.find(f=>f.k===h||f.l.toLowerCase().replace(/\s+/g,'_')===h)?.k||null);
+  const miss=F.filter(f=>!map.includes(f.k)).map(f=>f.k);custom=g.slice(1).map(r=>{const o={};F.forEach(f=>o[f.k]='');r.forEach((c,i)=>{if(map[i])o[map[i]]=c});return o});
+  $('upmsg').textContent=`Loaded ${custom.length} rows.`+(miss.length?` Columns not found: ${miss.join(', ')}.`:'');load('own');window.scrollTo({top:0,behavior:'smooth'})}
+$('runpaste').addEventListener('click',()=>useCsv($('paste').value));
+$('file').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>useCsv(String(rd.result));rd.readAsText(f)});
+$('dict').innerHTML=F.map(f=>`<tr><td data-l="Field"><code>${f.k}</code>${f.req?' <span class="note">required</span>':''}</td><td data-l="Rule">${esc(f.rule)}</td><td data-l="Meaning">${esc(MEAN[f.k])}</td></tr>`).join('');
+const dz=$('drop');let dd=0;
+document.addEventListener('dragenter',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files')){dd++;dz.hidden=false}});
+document.addEventListener('dragleave',()=>{dd=Math.max(0,dd-1);if(!dd)dz.hidden=true});
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{e.preventDefault();dd=0;dz.hidden=true;const f=e.dataTransfer.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>useCsv(String(rd.result));rd.readAsText(f)});
+load('all');
+}
+</script>
+</body>
+</html>
